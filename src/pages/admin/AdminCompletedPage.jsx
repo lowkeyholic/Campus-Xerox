@@ -1,0 +1,12 @@
+import { useEffect, useState } from 'react'
+import { Search, ChevronDown, ChevronUp } from 'lucide-react'
+import { getAllOrders } from '../../services/orderService'
+import { formatCurrency } from '../../services/pricingService'
+import OrderSummary, { fmtDateTime } from '../../components/OrderSummary'
+import { PaymentStatusBadge } from '../../components/StatusBadge'
+export default function AdminCompletedPage(){
+ const [orders,setOrders]=useState([]);const [q,setQ]=useState('');const [open,setOpen]=useState('')
+ useEffect(()=>{getAllOrders().then(x=>setOrders(x.filter(o=>o.status==='completed')))},[])
+ const visible=orders.filter(o=>[o.id,o.token,o.student?.fullName,o.studentId].some(v=>String(v||'').toLowerCase().includes(q.toLowerCase())))
+ return <div className="space-y-5"><div><h1 className="text-2xl font-bold text-navy-900">Completed orders</h1><p className="mt-1 text-sm text-slate-600">Search and review collected orders and print details.</p></div><label className="relative block"><Search className="absolute left-3 top-3 text-slate-400" size={17}/><input className="input pl-9" placeholder="Search token, order ID or student" value={q} onChange={e=>setQ(e.target.value)}/></label><p className="text-sm text-slate-500">{visible.length} completed order(s)</p>{visible.length===0?<div className="card py-10 text-center text-sm text-slate-500">No completed orders found.</div>:<div className="space-y-3">{visible.map(o=><article className="card" key={o.id}><div className="flex flex-wrap items-start justify-between gap-3"><div><h2 className="font-bold">{o.id}</h2><p className="text-xs text-slate-500">Token {o.token} · {fmtDateTime(o.updatedAt)}</p><p className="mt-2 text-sm">{o.student?.fullName} · {o.studentId}</p></div><div className="text-right"><p className="font-bold">{formatCurrency(o.pricing.total)}</p><PaymentStatusBadge status={o.payment.status}/></div></div><button className="btn-secondary mt-3" onClick={()=>setOpen(open===o.id?'':o.id)}>{open===o.id?<ChevronUp size={16}/>:<ChevronDown size={16}/>} {open===o.id?'Hide details':'View details'}</button>{open===o.id&&<div className="mt-4 border-t pt-4"><OrderSummary order={o}/><h3 className="mb-2 mt-4 text-sm font-bold">Print jobs</h3>{o.items.map(i=><div key={i.id} className="mb-2 rounded-lg bg-slate-50 p-3 text-xs"><strong>{i.document?.name}</strong><p>{i.printConfig?.color} · {i.printConfig?.paperSize} · {i.printConfig?.sides} · {i.printConfig?.copies} copies · {i.printConfig?.binding}</p></div>)}</div>}</article>)}</div>}</div>
+}
