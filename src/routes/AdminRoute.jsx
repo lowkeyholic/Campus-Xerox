@@ -11,7 +11,7 @@ export default function AdminRoute() {
   }
 
   if (!isAuthenticated) {
-    return <Navigate to="/admin/login" replace />
+    return <Navigate to={ROUTES.adminLogin} replace />
   }
 
   if (student?.role !== 'admin') {
