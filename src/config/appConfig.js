@@ -44,12 +44,14 @@ export const UPLOAD_RULES = {
 
   acceptedMimeTypes: [
     'application/pdf',
+    'application/msword',
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
     'image/jpeg',
     'image/png',
     'image/webp',
   ],
 
-  acceptedExtensionsLabel: 'PDF, JPG, PNG, WEBP (max 50 MB per file)',
+  acceptedExtensionsLabel: 'PDF, DOC, DOCX, JPG, PNG, WEBP (max 50 MB per file)',
 }
 
 // Printing options.

@@ -5,14 +5,51 @@ import { UPLOAD_RULES } from '../config/appConfig'
 const BUCKET_NAME = 'student-documents'
 const SIGNED_URL_EXPIRY = 60 * 60
 
-// Stores temporary preview URLs for the active browser session.
+// Temporary preview URLs for the active browser session.
 const previewUrlRegistry = new Map()
+
+const ALLOWED_EXTENSIONS = [
+  'pdf',
+  'doc',
+  'docx',
+  'jpg',
+  'jpeg',
+  'png',
+  'webp',
+]
 
 export function formatFileSize(bytes) {
   if (!Number.isFinite(bytes) || bytes <= 0) return '0 KB'
+
   if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+
+  if (bytes < 1024 * 1024) {
+    return `${(bytes / 1024).toFixed(1)} KB`
+  }
+
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`
+}
+
+function getExtension(fileName) {
+  return fileName?.split('.').pop()?.toLowerCase() || ''
+}
+
+function getMimeType(file) {
+  if (file.type) return file.type
+
+  const extension = getExtension(file.name)
+
+  const mimeTypes = {
+    pdf: 'application/pdf',
+    doc: 'application/msword',
+    docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    jpg: 'image/jpeg',
+    jpeg: 'image/jpeg',
+    png: 'image/png',
+    webp: 'image/webp',
+  }
+
+  return mimeTypes[extension] || 'application/octet-stream'
 }
 
 export function validateUploadFile(file) {
@@ -20,10 +57,12 @@ export function validateUploadFile(file) {
     return { valid: false, error: 'No file selected.' }
   }
 
-  if (!UPLOAD_RULES.acceptedMimeTypes.includes(file.type)) {
+  const extension = getExtension(file.name)
+
+  if (!ALLOWED_EXTENSIONS.includes(extension)) {
     return {
       valid: false,
-      error: `Unsupported file type (${file.type || 'unknown'}). Allowed: ${UPLOAD_RULES.acceptedExtensionsLabel}.`,
+      error: `Unsupported file format. Allowed: ${UPLOAD_RULES.acceptedExtensionsLabel}.`,
     }
   }
 
@@ -32,7 +71,14 @@ export function validateUploadFile(file) {
   if (file.size > maxBytes) {
     return {
       valid: false,
-      error: `File exceeds ${UPLOAD_RULES.maxFileSizeMB} MB limit (${formatFileSize(file.size)}).`,
+      error: `File exceeds ${UPLOAD_RULES.maxFileSizeMB} MB limit. Selected file: ${formatFileSize(file.size)}.`,
+    }
+  }
+
+  if (file.size === 0) {
+    return {
+      valid: false,
+      error: 'The selected file is empty.',
     }
   }
 
@@ -46,52 +92,45 @@ async function getAuthenticatedUser() {
   if (error) throw error
 
   if (!data.user) {
-    throw new Error(
-      'Please sign in to your Campus Xerox account.'
-    )
+    throw new Error('Please sign in to your Campus Xerox account.')
   }
 
   return data.user
 }
 
 // Best-effort PDF page count detection.
-// Do not use this estimate as the final billing page count.
 async function detectExactPageCount(file) {
-  if (!file || file.type?.startsWith('image/')) return 1
+  const extension = getExtension(file.name)
 
-  const isPdf =
-    file.type === 'application/pdf' ||
-    file.name?.toLowerCase().endsWith('.pdf')
+  if (extension !== 'pdf') return 1
 
-  if (isPdf && typeof file.arrayBuffer === 'function') {
-    try {
-      const buffer = await file.arrayBuffer()
-      const text = new TextDecoder('latin1').decode(buffer)
+  try {
+    const buffer = await file.arrayBuffer()
+    const text = new TextDecoder('latin1').decode(buffer)
 
-      const forwardMatches = [
-        ...text.matchAll(/\/Type\s*\/Pages\b[\s\S]{0,800}?\/Count\s+(\d+)/g),
-      ]
+    const forwardMatches = [
+      ...text.matchAll(/\/Type\s*\/Pages\b[\s\S]{0,800}?\/Count\s+(\d+)/g),
+    ]
 
-      const reverseMatches = [
-        ...text.matchAll(/\/Count\s+(\d+)[\s\S]{0,800}?\/Type\s*\/Pages\b/g),
-      ]
+    const reverseMatches = [
+      ...text.matchAll(/\/Count\s+(\d+)[\s\S]{0,800}?\/Type\s*\/Pages\b/g),
+    ]
 
-      const candidateCounts = [...forwardMatches, ...reverseMatches]
-        .map((match) => Number(match[1]))
-        .filter((count) => Number.isInteger(count) && count > 0)
+    const candidateCounts = [...forwardMatches, ...reverseMatches]
+      .map((match) => Number(match[1]))
+      .filter((count) => Number.isInteger(count) && count > 0)
 
-      if (candidateCounts.length > 0) {
-        return Math.max(...candidateCounts)
-      }
-
-      const pageNodes = text.match(/\/Type\s*\/Page\b(?![A-Za-z])/g)
-
-      if (pageNodes?.length > 0) {
-        return pageNodes.length
-      }
-    } catch {
-      // Continue with fallback estimate.
+    if (candidateCounts.length > 0) {
+      return Math.max(...candidateCounts)
     }
+
+    const pageNodes = text.match(/\/Type\s*\/Page\b(?![A-Za-z])/g)
+
+    if (pageNodes?.length > 0) {
+      return pageNodes.length
+    }
+  } catch {
+    // Use fallback estimate.
   }
 
   return Math.max(1, Math.min(120, Math.round(file.size / (65 * 1024))))
@@ -108,9 +147,15 @@ function createUploadId() {
 }
 
 function mapUploadRecord(item, previewUrl = null) {
-  const isPdf =
-    item.mime_type === 'application/pdf' ||
-    item.file_name?.toLowerCase().endsWith('.pdf')
+  const extension = getExtension(item.file_name)
+
+  let fileKind = 'image'
+
+  if (extension === 'pdf') {
+    fileKind = 'pdf'
+  } else if (['doc', 'docx'].includes(extension)) {
+    fileKind = 'word'
+  }
 
   return {
     id: item.id,
@@ -118,7 +163,7 @@ function mapUploadRecord(item, previewUrl = null) {
     studentId: item.student_id,
     name: item.file_name,
     mimeType: item.mime_type,
-    fileKind: isPdf ? 'pdf' : 'image',
+    fileKind,
     sizeBytes: item.file_size,
     sizeLabel: formatFileSize(item.file_size),
     pageCount: item.page_count || 1,
@@ -165,7 +210,7 @@ export async function getStudentUploads() {
   return uploads
 }
 
-// Upload the actual document and save its database record.
+// Upload the actual document to private Supabase Storage.
 export async function addStudentUpload(studentId, file) {
   const validation = validateUploadFile(file)
 
@@ -179,16 +224,18 @@ export async function addStudentUpload(studentId, file) {
   const uploadId = createUploadId()
   const safeFileName = createSafeFileName(file.name)
   const storagePath = `${user.id}/${uploadId}-${safeFileName}`
+  const mimeType = getMimeType(file)
 
-  // Upload document to private Supabase Storage.
   const { error: uploadError } = await supabase.storage
     .from(BUCKET_NAME)
     .upload(storagePath, file, {
-      contentType: file.type,
+      contentType: mimeType,
       upsert: false,
     })
 
-  if (uploadError) throw uploadError
+  if (uploadError) {
+    throw new Error(`Storage upload failed: ${uploadError.message}`)
+  }
 
   // Save document information in the database.
   const { data, error: insertError } = await supabase
@@ -198,7 +245,7 @@ export async function addStudentUpload(studentId, file) {
       file_name: file.name,
       storage_path: storagePath,
       file_size: file.size,
-      mime_type: file.type,
+      mime_type: mimeType,
       page_count: pageCount,
       status: 'ready',
     })
@@ -211,15 +258,15 @@ export async function addStudentUpload(studentId, file) {
       .from(BUCKET_NAME)
       .remove([storagePath])
 
-    throw insertError
+    throw new Error(`Database save failed: ${insertError.message}`)
   }
 
   // Generate temporary preview URL.
-  const { data: signedData } = await supabase.storage
+  const { data: signedData, error: signedError } = await supabase.storage
     .from(BUCKET_NAME)
     .createSignedUrl(storagePath, SIGNED_URL_EXPIRY)
 
-  const previewUrl = signedData?.signedUrl || null
+  const previewUrl = signedError ? null : signedData?.signedUrl || null
 
   if (previewUrl) {
     previewUrlRegistry.set(data.id, previewUrl)
@@ -239,30 +286,48 @@ export async function removeStudentUpload(studentId, uploadId) {
     .eq('student_id', user.id)
     .single()
 
-  if (findError) throw findError
+  if (findError) {
+    throw new Error(`Could not find document: ${findError.message}`)
+  }
 
-  // Remove the file from Storage.
+  // Delete the actual file from Supabase Storage.
   const { error: storageError } = await supabase.storage
     .from(BUCKET_NAME)
     .remove([upload.storage_path])
 
-  if (storageError) throw storageError
+  if (storageError) {
+    throw new Error(
+      `Could not delete stored file: ${storageError.message}`
+    )
+  }
 
-  // Remove the database record.
-  const { error: deleteError } = await supabase
+  // Delete the database record and verify that a row was deleted.
+  const { data: deletedRows, error: deleteError } = await supabase
     .from('student_uploads')
     .delete()
     .eq('id', uploadId)
     .eq('student_id', user.id)
+    .select('id')
 
-  if (deleteError) throw deleteError
+  if (deleteError) {
+    throw new Error(
+      `Could not delete document record: ${deleteError.message}`
+    )
+  }
 
+  if (!deletedRows || deletedRows.length === 0) {
+    throw new Error(
+      'The document file was removed, but its database record was not deleted. Check the student_uploads DELETE policy.'
+    )
+  }
+
+  // Clear cached preview URL.
   previewUrlRegistry.delete(uploadId)
 
+  // Return the refreshed document list.
   return getStudentUploads()
 }
 
-// Get preview URL from the current browser session.
 export function getUploadPreviewUrl(uploadId) {
   return previewUrlRegistry.get(uploadId) || null
 }

@@ -5,6 +5,7 @@ import {
   UploadCloud,
   FileText,
   Image as ImageIcon,
+  File,
   Trash2,
   SlidersHorizontal,
   CheckCircle2,
@@ -13,6 +14,7 @@ import {
   X,
   Info,
 } from 'lucide-react'
+
 import { useAuth } from '../../context/AuthContext'
 import { UPLOAD_RULES } from '../../config/appConfig'
 import { ROUTES } from '../../routes/routeConfig'
@@ -32,19 +34,37 @@ export default function UploadDocumentsPage() {
   const [dragActive, setDragActive] = useState(false)
   const [uploadingStatus, setUploadingStatus] = useState(null)
   const [error, setError] = useState('')
+  const [success, setSuccess] = useState('')
   const [previewDoc, setPreviewDoc] = useState(null)
 
   useEffect(() => {
+    let active = true
+
     getStudentUploads()
-      .then(setUploads)
-      .catch((err) => setError(err.message || 'Could not load documents.'))
+      .then((data) => {
+        if (active) setUploads(data)
+      })
+      .catch((err) => {
+        if (active) {
+          setError(err.message || 'Could not load documents.')
+        }
+      })
+
+    return () => {
+      active = false
+    }
   }, [])
 
   const processFiles = async (fileList) => {
     setError('')
+    setSuccess('')
+
     const files = Array.from(fileList || [])
 
     if (files.length === 0) return
+
+    let successfulUploads = 0
+    const failedUploads = []
 
     for (const file of files) {
       try {
@@ -57,12 +77,24 @@ export default function UploadDocumentsPage() {
 
         const updated = await getStudentUploads()
         setUploads(updated)
+
+        successfulUploads += 1
       } catch (err) {
-        setError(err.message || `Could not add ${file.name}.`)
+        failedUploads.push(`${file.name}: ${err.message || 'Upload failed.'}`)
       }
     }
 
     setUploadingStatus(null)
+
+    if (successfulUploads > 0) {
+      setSuccess(
+        `${successfulUploads} file${successfulUploads === 1 ? '' : 's'} uploaded successfully.`
+      )
+    }
+
+    if (failedUploads.length > 0) {
+      setError(failedUploads.join('\n'))
+    }
 
     if (fileInputRef.current) {
       fileInputRef.current.value = ''
@@ -78,6 +110,7 @@ export default function UploadDocumentsPage() {
   const handleRemove = async (uploadId) => {
     try {
       setError('')
+      setSuccess('')
 
       const updated = await removeStudentUpload(
         student?.studentId,
@@ -89,6 +122,8 @@ export default function UploadDocumentsPage() {
       if (previewDoc?.id === uploadId) {
         setPreviewDoc(null)
       }
+
+      setSuccess('Document removed successfully.')
     } catch (err) {
       setError(err.message || 'Could not remove document.')
     }
@@ -100,34 +135,50 @@ export default function UploadDocumentsPage() {
     })
   }
 
+  const getFileIcon = (fileKind) => {
+    if (fileKind === 'pdf') return FileText
+    if (fileKind === 'word') return File
+    return ImageIcon
+  }
+
   return (
     <div className="space-y-6">
+      {/* Page heading */}
       <div>
         <h1 className="text-2xl font-bold text-navy-900">
           Upload Documents
         </h1>
+
         <p className="mt-1 text-sm text-slate-600">
-          Select PDF documents or images from your device to configure and queue for printing.
+          Select PDF, Word documents or images from your device to configure and queue for printing.
         </p>
       </div>
 
-      {/* Cloud Storage Notice */}
+      {/* Cloud storage notice */}
       <div className="flex items-start gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
-        <Info size={18} className="mt-0.5 shrink-0" aria-hidden="true" />
+        <Info
+          size={18}
+          className="mt-0.5 shrink-0"
+          aria-hidden="true"
+        />
+
         <p>
           <span className="font-semibold">Secure Cloud Storage:</span>{' '}
           Your documents are uploaded to Supabase and associated with your student account.
         </p>
       </div>
 
-      {/* Upload Section */}
+      {/* Upload section */}
       <section className="card">
         <div
           onDragOver={(e) => {
             e.preventDefault()
             setDragActive(true)
           }}
-          onDragLeave={() => setDragActive(false)}
+          onDragLeave={(e) => {
+            e.preventDefault()
+            setDragActive(false)
+          }}
           onDrop={handleDrop}
           className={`flex flex-col items-center justify-center rounded-xl border-2 border-dashed p-8 text-center transition ${
             dragActive
@@ -147,11 +198,15 @@ export default function UploadDocumentsPage() {
             Supported formats: {UPLOAD_RULES.acceptedExtensionsLabel}
           </p>
 
+          <p className="mt-1 text-xs text-slate-500">
+            Maximum file size: {UPLOAD_RULES.maxFileSizeMB} MB per file
+          </p>
+
           <input
             ref={fileInputRef}
             type="file"
             multiple
-            accept={UPLOAD_RULES.acceptedMimeTypes.join(',')}
+            accept=".pdf,.doc,.docx,.jpg,.jpeg,.png,.webp,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,image/jpeg,image/png,image/webp"
             onChange={(e) => processFiles(e.target.files)}
             className="hidden"
             aria-label="Choose documents to upload"
@@ -160,49 +215,83 @@ export default function UploadDocumentsPage() {
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="btn btn-primary mt-4"
+            disabled={!!uploadingStatus}
+            className="btn btn-primary mt-4 disabled:cursor-not-allowed disabled:opacity-50"
           >
             <UploadCloud size={16} aria-hidden="true" />
             Choose Files
           </button>
         </div>
 
+        {/* Upload progress */}
         {uploadingStatus && (
-          <div className="mt-4 flex items-center gap-2 rounded-lg bg-navy-50 px-4 py-2.5 text-sm font-medium text-navy-800">
+          <div className="mt-4 flex items-center gap-2 rounded-lg bg-navy-50 px-4 py-3 text-sm font-medium text-navy-800">
             <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-navy-600" />
-            <span>
-              Uploading <span className="font-semibold">{uploadingStatus.name}</span> — {uploadingStatus.state}
+
+            <span className="min-w-0 break-words">
+              Uploading{' '}
+              <span className="font-semibold">
+                {uploadingStatus.name}
+              </span>
+              {' '}— {uploadingStatus.state}
             </span>
           </div>
         )}
 
+        {/* Success message */}
+        {success && (
+          <div
+            role="status"
+            className="mt-4 flex items-start gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700"
+          >
+            <CheckCircle2
+              size={18}
+              className="mt-0.5 shrink-0"
+              aria-hidden="true"
+            />
+            <span>{success}</span>
+          </div>
+        )}
+
+        {/* Error message */}
         {error && (
           <div
             role="alert"
             className="mt-4 flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700"
           >
-            <AlertCircle size={18} className="mt-0.5 shrink-0" aria-hidden="true" />
-            <span>{error}</span>
+            <AlertCircle
+              size={18}
+              className="mt-0.5 shrink-0"
+              aria-hidden="true"
+            />
+
+            <span className="whitespace-pre-line">{error}</span>
           </div>
         )}
       </section>
 
-      {/* Uploaded Files List */}
+      {/* Uploaded files list */}
       <section className="card space-y-4" aria-labelledby="uploaded-list-h">
         <div className="flex items-center justify-between">
-          <h2 id="uploaded-list-h" className="text-lg font-semibold text-navy-900">
+          <h2
+            id="uploaded-list-h"
+            className="text-lg font-semibold text-navy-900"
+          >
             Selected Documents ({uploads.length})
           </h2>
         </div>
 
         {uploads.length === 0 ? (
-          <EmptyState icon={FileText} title="No documents selected yet">
-            Upload a PDF note, assignment, or poster image above to get started.
+          <EmptyState
+            icon={FileText}
+            title="No documents selected yet"
+          >
+            Upload a PDF, Word document, assignment or poster image above to get started.
           </EmptyState>
         ) : (
           <ul className="divide-y divide-slate-200">
             {uploads.map((doc) => {
-              const Icon = doc.fileKind === 'pdf' ? FileText : ImageIcon
+              const Icon = getFileIcon(doc.fileKind)
 
               return (
                 <li
@@ -215,21 +304,30 @@ export default function UploadDocumentsPage() {
                     </span>
 
                     <div className="min-w-0">
-                      <p className="truncate font-semibold text-navy-900">
+                      <p className="break-all font-semibold text-navy-900">
                         {doc.name}
                       </p>
 
                       <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500">
-                        <span className="uppercase font-medium text-slate-700">
-                          {doc.fileKind}
+                        <span className="font-medium uppercase text-slate-700">
+                          {doc.fileKind === 'word'
+                            ? 'Word document'
+                            : doc.fileKind}
                         </span>
+
                         <span>•</span>
+
                         <span>{doc.sizeLabel}</span>
+
                         <span>•</span>
+
                         <span>
-                          ~{doc.pageCount} {doc.pageCount === 1 ? 'page' : 'pages'}
+                          ~{doc.pageCount}{' '}
+                          {doc.pageCount === 1 ? 'page' : 'pages'}
                         </span>
+
                         <span>•</span>
+
                         <span className="inline-flex items-center gap-1 font-medium text-emerald-700">
                           <CheckCircle2 size={13} aria-hidden="true" />
                           Ready (Cloud)
@@ -238,8 +336,8 @@ export default function UploadDocumentsPage() {
                     </div>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2 shrink-0">
-                    {doc.previewUrl && (
+                  <div className="flex shrink-0 flex-wrap items-center gap-2">
+                    {doc.previewUrl && doc.fileKind !== 'word' && (
                       <button
                         type="button"
                         onClick={() => setPreviewDoc(doc)}
@@ -275,7 +373,7 @@ export default function UploadDocumentsPage() {
         )}
       </section>
 
-      {/* File Preview Modal */}
+      {/* File preview modal */}
       {previewDoc && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-navy-900/60 p-4"
@@ -289,8 +387,10 @@ export default function UploadDocumentsPage() {
                 <h3 className="truncate font-semibold text-navy-900">
                   {previewDoc.name}
                 </h3>
+
                 <p className="text-xs text-slate-500">
-                  {previewDoc.sizeLabel} • ~{previewDoc.pageCount} {previewDoc.pageCount === 1 ? 'page' : 'pages'}
+                  {previewDoc.sizeLabel} • ~{previewDoc.pageCount}{' '}
+                  {previewDoc.pageCount === 1 ? 'page' : 'pages'}
                 </p>
               </div>
 
@@ -311,12 +411,16 @@ export default function UploadDocumentsPage() {
                   alt={previewDoc.name}
                   className="mx-auto max-h-[65vh] rounded-lg object-contain shadow"
                 />
-              ) : (
+              ) : previewDoc.fileKind === 'pdf' ? (
                 <iframe
                   src={previewDoc.previewUrl}
                   title={previewDoc.name}
                   className="h-[65vh] w-full rounded-lg border border-slate-200 bg-white"
                 />
+              ) : (
+                <div className="py-10 text-center text-sm text-slate-600">
+                  Word documents can be stored and sent for printing, but cannot be previewed directly here.
+                </div>
               )}
             </div>
 
